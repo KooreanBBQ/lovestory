@@ -1840,12 +1840,7 @@
       $('badge-room-mini').classList.add('hidden');
     }
 
-    if (g.removedFaceUp && g.removedFaceUp.length > 0) {
-      $('removed-faceup-wrap').classList.remove('hidden');
-      $('removed-faceup-list').textContent = g.removedFaceUp.map((id) => getCardDef(id, g.edition).name).join('、');
-    } else {
-      $('removed-faceup-wrap').classList.add('hidden');
-    }
+    $('removed-faceup-wrap').classList.add('hidden');
 
     $('table-center-status').textContent = g.phase === 'chancellor'
       ? `${cp.name} 揀緊宰相留低嘅牌...`
