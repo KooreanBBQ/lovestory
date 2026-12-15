@@ -201,7 +201,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
           <div>
             <label class="block text-xs font-semibold uppercase tracking-wider text-amber-300/80 mb-1.5">你嘅追求者稱號</label>
-            <input id="input-player-name" type="text" maxlength="18" value="朱利安" placeholder="輸入你嘅名"
+            <input id="input-player-name" type="text" maxlength="18" value="" placeholder="請先輸入你嘅稱號（必填）"
               class="w-full px-3.5 py-2.5 rounded-xl bg-black/40 border border-amber-500/30 text-amber-50 placeholder-amber-100/30 text-sm focus:outline-none focus:border-amber-400" />
           </div>
           <div>
@@ -699,6 +699,75 @@
     app.hostConn = null;
   }
 
+  function returnToLobby(notice) {
+    cleanupPeer();
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    app.speechBusy = false;
+    clearTimeout(app._speechFallbackTimer);
+    app._pendingBotAfterSpeech = null;
+    app.pendingPlay = null;
+    app.game = null;
+    $('view-game').classList.add('hidden');
+    $('view-lobby').classList.remove('hidden');
+    $('btn-leave').classList.add('hidden');
+    $('online-waiting-room').classList.add('hidden');
+    if (notice) showToast(notice);
+  }
+
+  function handlePlayerLeftDuringGame(peerId) {
+    app.connections.delete(peerId);
+    if (!app.game) {
+      const leftLobby = app.lobbyPlayers.find((p) => p.peerId === peerId);
+      app.lobbyPlayers = app.lobbyPlayers.filter((p) => p.peerId !== peerId);
+      broadcastLobby();
+      renderOnlineLobby();
+      if (leftLobby) showToast(`${leftLobby.name} 離開咗房間。`);
+      return;
+    }
+
+    const g = app.game;
+    const leaving = g.players.find((p) => p.peerId === peerId);
+    if (!leaving || leaving.leftRoom) return;
+
+    leaving.leftRoom = true;
+    if (!leaving.eliminated) {
+      while (leaving.hand.length > 0) {
+        leaving.discards.push(leaving.hand.pop());
+      }
+      leaving.eliminated = true;
+    }
+
+    const remainingPlayers = g.players.filter((p) => !p.leftRoom);
+    if (remainingPlayers.length <= 1) {
+      for (const conn of app.connections.values()) {
+        if (conn.open) conn.send({ type: 'force_lobby', message: `${leaving.name} 離開咗房間，無晒其他玩家，返回大廳。` });
+      }
+      returnToLobby(`${leaving.name} 離開咗房間，無晒其他玩家，已返回大廳。`);
+      return;
+    }
+
+    const msgText = `${leaving.name} 離開咗房間，佢嘅手牌已放入棄牌堆！`;
+    g.log.unshift(`🚪 ${msgText}`);
+    showToast(msgText);
+    for (const conn of app.connections.values()) {
+      if (conn.open) conn.send({ type: 'notice', message: msgText });
+    }
+
+    if (g.awaitingChancellor === leaving.id) {
+      g.phase = 'playing';
+      g.awaitingChancellor = null;
+    }
+
+    const wasCurrent = currentPlayer().id === leaving.id;
+    const alive = g.players.filter((p) => !p.eliminated);
+    if (g.phase === 'playing' && (wasCurrent || alive.length <= 1)) {
+      advanceTurn();
+    } else {
+      broadcastGameState();
+      renderGame();
+    }
+  }
+
   function showOnlineError(msg) {
     const el = $('online-error-msg');
     el.textContent = msg;
@@ -748,7 +817,12 @@
   function hostOnlineRoom() {
     clearOnlineError();
     cleanupPeer();
-    const myName = ($('input-player-name').value || '房主').trim();
+    const myName = ($('input-player-name').value || '').trim();
+    if (!myName) {
+      showOnlineError('請先輸入你嘅追求者稱號先可以開房！');
+      $('input-player-name').focus();
+      return;
+    }
     app.edition = '2019';
     app.isHost = true;
     app.roomCode = generateRoomCode();
@@ -783,12 +857,7 @@
         handleHostMessage(conn, data);
       });
       socket.on('guest-disconnected', ({ fromId }) => {
-        app.connections.delete(fromId);
-        if (!app.game) {
-          app.lobbyPlayers = app.lobbyPlayers.filter((p) => p.peerId !== fromId);
-          broadcastLobby();
-          renderOnlineLobby();
-        }
+        handlePlayerLeftDuringGame(fromId);
       });
       socket.on('connect_error', () => {
         showOnlineError('未能連接伺服器，請稍後再試。');
@@ -814,12 +883,7 @@
     peer.on('connection', (conn) => {
       conn.on('data', (data) => handleHostMessage(conn, data));
       conn.on('close', () => {
-        app.connections.delete(conn.peer);
-        if (!app.game) {
-          app.lobbyPlayers = app.lobbyPlayers.filter((p) => p.peerId !== conn.peer);
-          broadcastLobby();
-          renderOnlineLobby();
-        }
+        handlePlayerLeftDuringGame(conn.peer);
       });
     });
 
@@ -837,7 +901,12 @@
       return;
     }
     cleanupPeer();
-    const myName = ($('input-player-name').value || '追求者').trim();
+    const myName = ($('input-player-name').value || '').trim();
+    if (!myName) {
+      showOnlineError('請先輸入你嘅追求者稱號先可以加入房間！');
+      $('input-player-name').focus();
+      return;
+    }
     app.isHost = false;
     app.roomCode = code;
     app.myId = 'p_' + Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -870,8 +939,12 @@
       });
       socket.on('host-message', (data) => handleGuestMessage(data));
       socket.on('host-disconnected', () => {
-        showOnlineError('房主已離開房間。');
-        $('online-status-badge').textContent = '已斷線';
+        if (app.game) {
+          returnToLobby('房主已離開房間，已返回遊戲大廳。');
+        } else {
+          showOnlineError('房主已離開房間。');
+          $('online-status-badge').textContent = '已斷線';
+        }
       });
       socket.on('connect_error', () => {
         showOnlineError('未能連接伺服器，請稍後再試。');
@@ -947,6 +1020,10 @@
       renderOnlineLobby();
     } else if (msg.type === 'error') {
       showOnlineError(msg.message);
+    } else if (msg.type === 'notice') {
+      showToast(msg.message);
+    } else if (msg.type === 'force_lobby') {
+      returnToLobby(msg.message);
     } else if (msg.type === 'state') {
       app.game = msg.state;
       $('view-lobby').classList.add('hidden');
@@ -2057,13 +2134,7 @@
     });
 
     $('btn-leave').addEventListener('click', () => {
-      cleanupPeer();
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-      app.game = null;
-      $('view-game').classList.add('hidden');
-      $('view-lobby').classList.remove('hidden');
-      $('btn-leave').classList.add('hidden');
-      $('online-waiting-room').classList.add('hidden');
+      returnToLobby();
     });
   };
 })();
