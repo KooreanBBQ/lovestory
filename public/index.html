@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>情書 Love Letter — 線上多人版</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Noto Sans TC', 'Inter', system-ui, sans-serif;
+      background: radial-gradient(circle at 50% 20%, #311422 0%, #160b10 75%);
+      color: #f5ebd6;
+      min-height: 100vh;
+    }
+    .font-royal { font-family: 'Cinzel', 'Noto Sans TC', Georgia, serif; }
+    .parchment-card {
+      background: linear-gradient(155deg, #fffaf0 0%, #f5e8ce 60%, #ead6b0 100%);
+      color: #2b181e;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(180, 140, 70, 0.45);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .parchment-card.playable:hover {
+      transform: translateY(-8px) scale(1.02);
+      box-shadow: 0 18px 32px rgba(212, 175, 55, 0.32), inset 0 0 0 2px #d4af37;
+    }
+    .wax-seal {
+      background: radial-gradient(circle at 35% 35%, #e63956, #8b1126 75%);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.5), inset 0 1px 2px rgba(255,255,255,0.3);
+    }
+    .glass-panel {
+      background: rgba(24, 11, 17, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(212, 175, 55, 0.25);
+    }
+    .active-turn-ring { border-color: #d4af37 !important; box-shadow: 0 0 0 2px rgba(212,175,55,0.35); }
+  </style>
+</head>
+<body class="flex flex-col min-h-screen">
+  <header class="glass-panel sticky top-0 z-30 px-4 py-2.5 flex items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <div class="w-9 h-9 rounded-full wax-seal flex items-center justify-center">
+        <i data-lucide="heart" class="w-4 h-4 text-amber-100 fill-amber-100"></i>
+      </div>
+      <div>
+        <h1 class="font-royal text-base sm:text-lg font-bold text-amber-200 leading-tight">情書 Love Letter</h1>
+        <p id="header-subtitle" class="text-[11px] text-amber-100/60">暴風王室宮廷 · 線上多人伺服器</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <button id="btn-reference" class="px-2.5 py-1.5 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 border border-amber-500/35 text-xs text-amber-100 flex items-center gap-1.5 cursor-pointer">
+        <i data-lucide="book-open" class="w-3.5 h-3.5 text-amber-300"></i><span>卡牌圖鑑</span>
+      </button>
+      <button id="btn-rules" class="px-2.5 py-1.5 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 border border-amber-500/35 text-xs text-amber-100 flex items-center gap-1.5 cursor-pointer">
+        <i data-lucide="scroll-text" class="w-3.5 h-3.5 text-amber-300"></i><span>遊戲規則</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="flex-1 flex flex-col max-w-6xl w-full mx-auto p-3 sm:p-5">
+    <!-- LOBBY -->
+    <section id="view-lobby" class="my-auto py-4">
+      <div class="text-center max-w-2xl mx-auto mb-6">
+        <h2 class="font-royal text-3xl sm:text-4xl font-extrabold text-amber-100 mb-2">贏得公主芳心</h2>
+        <p class="text-sm text-amber-100/70">伺服器即時連線驗證手牌，開房分享代碼畀朋友一齊玩！</p>
+      </div>
+
+      <div class="max-w-3xl mx-auto glass-panel rounded-2xl p-4 sm:p-6 space-y-5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold uppercase text-amber-300/80 mb-1.5">你嘅追求者稱號</label>
+            <input id="input-player-name" type="text" maxlength="18" value="朱利安爵士"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-black/40 border border-amber-500/30 text-amber-50 text-sm focus:outline-none focus:border-amber-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase text-amber-300/80 mb-1.5">遊戲版本</label>
+            <select id="select-edition" class="w-full px-3.5 py-2.5 rounded-xl bg-black/40 border border-amber-500/30 text-amber-50 text-sm focus:outline-none focus:border-amber-400">
+              <option value="2019">2019 修訂版（21 張牌、2–6 人、含間諜同宰相）</option>
+              <option value="classic">2012 經典版（16 張牌、2–4 人）</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="lobby-actions" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="rounded-xl bg-black/30 border border-amber-500/20 p-4 flex flex-col justify-between">
+            <div>
+              <h3 class="font-royal text-base font-bold text-amber-200 mb-1">開房做房主</h3>
+              <p class="text-xs text-amber-100/65 mb-4">建立私人房間代碼並分享畀朋友。</p>
+            </div>
+            <button id="btn-host-room" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 text-stone-950 font-bold text-sm cursor-pointer">建立線上房間</button>
+          </div>
+          <div class="rounded-xl bg-black/30 border border-amber-500/20 p-4 flex flex-col justify-between">
+            <div>
+              <h3 class="font-royal text-base font-bold text-amber-200 mb-1">加入朋友房間</h3>
+              <input id="input-room-code" type="text" maxlength="8" placeholder="輸入 6 位代碼 (例如 ROSE42)"
+                class="w-full px-3.5 py-2 rounded-xl bg-black/50 border border-amber-500/30 text-amber-100 uppercase tracking-widest font-mono text-center text-sm my-2.5 focus:outline-none focus:border-amber-400" />
+            </div>
+            <button id="btn-join-room" class="w-full py-2.5 rounded-xl bg-rose-800 hover:bg-rose-700 text-amber-50 font-semibold text-sm border border-rose-500/40 cursor-pointer">加入房間</button>
+          </div>
+        </div>
+
+        <div id="waiting-room" class="hidden rounded-xl bg-amber-950/30 border border-amber-400/35 p-4 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span class="text-xs text-amber-300/80 block">房間代碼</span>
+              <div class="flex items-center gap-2">
+                <span id="display-room-code" class="font-mono text-2xl font-bold tracking-widest text-amber-200">------</span>
+                <button id="btn-copy-code" class="px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-200 text-xs cursor-pointer">複製</button>
+              </div>
+            </div>
+            <span class="text-xs px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">已連接伺服器</span>
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-semibold text-amber-200/80">已入座玩家</span>
+              <button id="btn-add-bot" class="hidden text-xs px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 cursor-pointer">+ 加入 AI 電腦</button>
+            </div>
+            <div id="player-list" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+          </div>
+          <div id="host-start-controls" class="hidden flex items-center justify-between gap-3">
+            <p class="text-xs text-amber-100/60">需要 2–6 位玩家（經典版 2–4 位）</p>
+            <button id="btn-start-game" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 text-stone-950 font-bold text-sm cursor-pointer">開始派牌</button>
+          </div>
+          <p id="guest-wait-msg" class="hidden text-xs text-amber-200/80 italic text-center">等緊房主開始遊戲...</p>
+        </div>
+        <p id="error-msg" class="hidden text-xs text-rose-300 bg-rose-950/60 border border-rose-500/30 rounded-lg p-3"></p>
+      </div>
+    </section>
+
+    <!-- GAME TABLE -->
+    <section id="view-game" class="hidden flex-1 flex flex-col gap-3">
+      <div class="glass-panel rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-3">
+          <span id="badge-round" class="font-royal font-bold text-amber-300 text-sm">第 1 回合</span>
+          <span id="badge-target" class="text-amber-100/80"></span>
+          <span id="badge-room-mini" class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-200 font-mono"></span>
+        </div>
+        <div class="flex items-center gap-3">
+          <span>牌庫：<strong id="deck-count" class="font-mono text-amber-100">0</strong></span>
+          <span id="removed-faceup-wrap" class="hidden">移出牌：<span id="removed-faceup-list" class="font-semibold text-amber-200"></span></span>
+        </div>
+      </div>
+
+      <div id="opponents-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 flex-1 min-h-0">
+        <div class="lg:col-span-2 glass-panel rounded-2xl p-4 flex flex-col justify-between gap-4">
+          <div class="flex items-center justify-between border-b border-amber-500/20 pb-2.5">
+            <h3 id="turn-banner-title" class="font-royal text-base font-bold text-amber-200">輪到你出牌</h3>
+            <span id="player-handmaid-badge" class="hidden px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs">受侍女保護中</span>
+          </div>
+          <div id="action-stage" class="flex-1 flex flex-col items-center justify-center min-h-[210px]">
+            <div id="my-hand-container" class="flex flex-wrap items-center justify-center gap-4 w-full"></div>
+            <div id="substep-container" class="hidden w-full max-w-lg bg-black/40 border border-amber-400/35 rounded-xl p-4 space-y-3"></div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-amber-500/20 text-xs">
+            <div class="flex items-center gap-2">
+              <span id="my-name-label" class="font-semibold text-amber-100">你</span>
+              <span id="my-tokens-display" class="flex items-center gap-1"></span>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-amber-100/50">你嘅棄牌：</span>
+              <div id="my-discards-list" class="flex items-center gap-1 flex-wrap"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-panel rounded-2xl p-3.5 flex flex-col h-56 lg:h-auto lg:max-h-[400px]">
+          <h4 class="font-royal text-xs font-bold text-amber-300/90 mb-2">宮廷戰報</h4>
+          <div id="game-log" class="flex-1 overflow-y-auto space-y-1.5 pr-1 text-xs text-amber-100/80"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modals -->
+  <div id="modal-reveal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+    <div class="glass-panel max-w-sm w-full rounded-2xl p-5 text-center space-y-4">
+      <h3 id="reveal-title" class="font-royal text-lg font-bold text-amber-200">秘密情報</h3>
+      <div id="reveal-body" class="flex flex-col items-center gap-3"></div>
+      <button id="btn-close-reveal" class="w-full py-2.5 rounded-xl bg-amber-500 text-stone-950 font-bold text-sm cursor-pointer">明白</button>
+    </div>
+  </div>
+
+  <div id="modal-round-end" class="hidden fixed inset-0 z-40 bg-black/80 flex items-center justify-center p-4">
+    <div class="glass-panel max-w-md w-full rounded-2xl p-6 space-y-4 text-center">
+      <h3 id="round-end-title" class="font-royal text-2xl font-bold text-amber-200">本回合結束</h3>
+      <p id="round-end-subtitle" class="text-sm text-amber-100/80"></p>
+      <div id="round-end-hands" class="space-y-2 text-left max-h-60 overflow-y-auto"></div>
+      <div class="pt-2 flex gap-2">
+        <button id="btn-next-round" class="hidden flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 text-stone-950 font-bold text-sm cursor-pointer">下一回合</button>
+        <button id="btn-play-again" class="hidden flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 text-stone-950 font-bold text-sm cursor-pointer">再開新局</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-reference" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div class="glass-panel max-w-2xl w-full rounded-2xl p-5 max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-amber-500/20 pb-3 mb-3">
+        <h3 class="font-royal text-lg font-bold text-amber-200">宮廷卡牌圖鑑</h3>
+        <button id="btn-close-reference" class="p-1 text-amber-200 cursor-pointer">&times;</button>
+      </div>
+      <div id="reference-list" class="overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2.5 pr-1"></div>
+    </div>
+  </div>
+
+  <div id="modal-rules" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div class="glass-panel max-w-xl w-full rounded-2xl p-5 max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-amber-500/20 pb-3 mb-3">
+        <h3 class="font-royal text-lg font-bold text-amber-200">《情書》點樣玩</h3>
+        <button id="btn-close-rules" class="p-1 text-amber-200 cursor-pointer">&times;</button>
+      </div>
+      <div class="overflow-y-auto space-y-3 text-sm text-amber-100/85">
+        <p><strong>遊戲目標：</strong>贏得回合收集指定數量嘅好感標記。成為最後一個未出局嘅追求者，或者牌庫抽晒時手牌點數最大就勝出。</p>
+        <p><strong>伯爵夫人規則：</strong>如果你手上同時有伯爵夫人同國王或王子，一定要打出伯爵夫人。</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-amber-950 border border-amber-400/50 text-amber-100 text-xs"></div>
+
+<script>
+(() => {
+  const EDITIONS = {
+    '2019': {
+      name: '2019 修訂版',
+      cards: [
+        { id: 'spy',        name: '間諜',     value: 0, count: 2, color: '#475569', text: '打出時無即時效果。回合結束時，如果你係唯一未出局且打過間諜嘅玩家，額外拎 1 個好感標記。' },
+        { id: 'guard',      name: '衛兵',     value: 1, count: 6, color: '#991b1b', text: '揀另一位玩家，估佢手上係咩牌（唔可以估衛兵）。估中即時出局！' },
+        { id: 'priest',     name: '神父',     value: 2, count: 2, color: '#1e40af', text: '揀另一位玩家，秘密偷睇佢手上張牌。' },
+        { id: 'baron',      name: '男爵',     value: 3, count: 2, color: '#6b21a8', text: '揀另一位玩家秘密鬥大，點數細啲嗰個即時出局；平手無事。' },
+        { id: 'handmaid',   name: '侍女',     value: 4, count: 2, color: '#0f766e', text: '保護：直到你下回合開始前，其他玩家嘅卡牌效果唔可以指定你。' },
+        { id: 'prince',     name: '王子',     value: 5, count: 2, color: '#b45309', text: '揀任何一位玩家（包括你自己），逼佢棄掉手牌並重新抽 1 張新牌。' },
+        { id: 'chancellor', name: '宰相',     value: 6, count: 2, color: '#3f6212', text: '從牌庫抽 2 張牌，揀 1 張留低，其餘 2 張放返落牌庫底。' },
+        { id: 'king',       name: '國王',     value: 7, count: 1, color: '#854d0e', text: '揀另一位玩家，同佢交換手牌。' },
+        { id: 'countess',   name: '伯爵夫人', value: 8, count: 1, color: '#9d174d', text: '如果同時持有國王或王子，必須打出伯爵夫人；否則無特別效果。' },
+        { id: 'princess',   name: '公主',     value: 9, count: 1, color: '#be123c', text: '無論任何原因打出或者棄掉公主，你都會即時出局！' }
+      ]
+    },
+    'classic': {
+      name: '2012 經典版',
+      cards: [
+        { id: 'guard',    name: '衛兵',     value: 1, count: 5, color: '#991b1b', text: '揀另一位玩家，估佢手上係咩牌（唔可以估衛兵）。估中即時出局！' },
+        { id: 'priest',   name: '神父',     value: 2, count: 2, color: '#1e40af', text: '揀另一位玩家，秘密偷睇佢手上張牌。' },
+        { id: 'baron',    name: '男爵',     value: 3, count: 2, color: '#6b21a8', text: '揀另一位玩家秘密鬥大，點數細啲嗰個即時出局；平手無事。' },
+        { id: 'handmaid', name: '侍女',     value: 4, count: 2, color: '#0f766e', text: '保護：直到你下回合開始前，其他玩家嘅卡牌效果唔可以指定你。' },
+        { id: 'prince',   name: '王子',     value: 5, count: 2, color: '#b45309', text: '揀任何一位玩家（包括你自己），逼佢棄掉手牌並重新抽 1 張新牌。' },
+        { id: 'king',     name: '國王',     value: 6, count: 1, color: '#854d0e', text: '揀另一位玩家，同佢交換手牌。' },
+        { id: 'countess', name: '伯爵夫人', value: 7, count: 1, color: '#9d174d', text: '如果同時持有國王或王子，必須打出伯爵夫人；否則無特別效果。' },
+        { id: 'princess', name: '公主',     value: 8, count: 1, color: '#be123c', text: '無論任何原因打出或者棄掉公主，你都會即時出局！' }
+      ]
+    }
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const socket = io();
+  let myId = null;
+  let roomCode = '';
+  let hostId = null;
+  let edition = '2019';
+  let game = null;
+  let pendingPlay = null;
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+  function getCardDef(cardId, ed = edition) {
+    return EDITIONS[ed].cards.find((c) => c.id === cardId);
+  }
+  function showToast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    setTimeout(() => el.classList.add('hidden'), 3000);
+  }
+
+  function renderTokens(count, target) {
+    let html = '';
+    for (let i = 0; i < target; i++) {
+      html += `<span class="inline-block w-3 h-3 rounded-full ${i < count ? 'wax-seal' : 'bg-white/10 border border-amber-400/30'}"></span>`;
+    }
+    return html;
+  }
+
+  function renderCardHtml(cardId, { playable = false, disabled = false, badge = '' } = {}) {
+    const c = getCardDef(cardId);
+    if (!c) return '';
+    return `
+      <div data-card-id="${c.id}" class="parchment-card ${playable && !disabled ? 'playable cursor-pointer' : ''} ${disabled ? 'opacity-55 cursor-not-allowed' : ''} w-44 sm:w-48 p-3.5 rounded-2xl flex flex-col justify-between select-none relative">
+        ${badge ? `<span class="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-rose-700 text-amber-50 text-[10px] font-bold">${escapeHtml(badge)}</span>` : ''}
+        <div class="flex items-start justify-between">
+          <div class="w-8 h-8 rounded-full flex items-center justify-center font-royal font-extrabold text-base text-white" style="background:${c.color}">${c.value}</div>
+        </div>
+        <div class="my-2 text-center"><h4 class="font-royal font-bold text-lg text-stone-900">${c.name}</h4></div>
+        <p class="text-[11px] leading-snug text-stone-700 bg-black/5 rounded-lg p-2 min-h-[68px]">${c.text}</p>
+      </div>
+    `;
+  }
+
+  socket.on('room_joined', (data) => {
+    roomCode = data.code;
+    myId = data.playerId;
+    edition = data.edition;
+    $('lobby-actions').classList.add('hidden');
+    $('waiting-room').classList.remove('hidden');
+    $('display-room-code').textContent = roomCode;
+  });
+
+  socket.on('room_error', (msg) => {
+    $('error-msg').textContent = msg;
+    $('error-msg').classList.remove('hidden');
+  });
+
+  socket.on('lobby_update', (data) => {
+    hostId = data.hostId;
+    edition = data.edition;
+    $('select-edition').value = edition;
+    const isHost = myId === hostId;
+    $('host-start-controls').classList.toggle('hidden', !isHost);
+    $('btn-add-bot').classList.toggle('hidden', !isHost);
+    $('guest-wait-msg').classList.toggle('hidden', isHost);
+
+    $('player-list').innerHTML = data.players.map((p) => `
+      <div class="px-3 py-2 rounded-lg bg-black/40 border border-amber-500/25 flex items-center justify-between text-xs">
+        <span class="truncate">${escapeHtml(p.name)} ${p.id === hostId ? '(房主)' : ''}</span>
+        ${isHost && p.isBot ? `<button data-remove-bot="${p.id}" class="text-rose-300 cursor-pointer">&times;</button>` : ''}
+      </div>
+    `).join('');
+
+    $('player-list').querySelectorAll('[data-remove-bot]').forEach((btn) => {
+      btn.addEventListener('click', () => socket.emit('remove_bot', { botId: btn.dataset.removeBot }));
+    });
+  });
+
+  socket.on('private_reveal', ({ title, cardId, note }) => {
+    $('reveal-title').textContent = title;
+    $('reveal-body').innerHTML = renderCardHtml(cardId) + `<p class="text-xs text-amber-100/75">${escapeHtml(note)}</p>`;
+    $('modal-reveal').classList.remove('hidden');
+  });
+
+  socket.on('game_state', (state) => {
+    game = state;
+    edition = state.edition;
+    pendingPlay = null;
+    $('view-lobby').classList.add('hidden');
+    $('view-game').classList.remove('hidden');
+    renderGame();
+  });
+
+  function renderGame() {
+    const viewer = game.players.find((p) => p.id === myId) || game.players[0];
+    const cp = game.players[game.turnIndex];
+
+    $('badge-round').textContent = `第 ${game.round} 回合`;
+    $('badge-target').textContent = `先拎到 ${game.targetTokens} 個好感標記勝出`;
+    $('badge-room-mini').textContent = `房號: ${roomCode}`;
+    $('deck-count').textContent = game.deckCount;
+
+    if (game.removedFaceUp && game.removedFaceUp.length) {
+      $('removed-faceup-wrap').classList.remove('hidden');
+      $('removed-faceup-list').textContent = game.removedFaceUp.map((id) => getCardDef(id).name).join('、');
+    } else {
+      $('removed-faceup-wrap').classList.add('hidden');
+    }
+
+    $('opponents-grid').innerHTML = game.players.filter((p) => p.id !== viewer.id).map((p) => `
+      <div class="glass-panel rounded-xl p-3 flex flex-col gap-2 ${cp.id === p.id && game.phase === 'playing' ? 'active-turn-ring' : ''} ${p.eliminated ? 'opacity-50' : ''}">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 truncate">
+            <span class="font-semibold text-sm text-amber-100 truncate">${escapeHtml(p.name)}</span>
+            ${p.protected ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-200">受保護</span>' : ''}
+            ${p.eliminated ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">出局</span>' : ''}
+          </div>
+          <div class="flex items-center gap-1">${renderTokens(p.tokens, game.targetTokens)}</div>
+        </div>
+        <div class="flex items-center gap-1 flex-wrap">
+          ${p.discards.map((cid) => `<span class="px-1.5 py-0.5 rounded bg-black/40 border border-amber-500/25 text-[10px]">${getCardDef(cid).value}·${getCardDef(cid).name}</span>`).join('') || '<span class="text-[11px] text-amber-100/35 italic">仲未棄牌</span>'}
+        </div>
+      </div>
+    `).join('');
+
+    const isMyTurn = cp.id === viewer.id && (game.phase === 'playing' || game.phase === 'chancellor');
+    $('turn-banner-title').textContent = game.phase === 'chancellor' && game.awaitingChancellor === viewer.id
+      ? '宰相：揀 1 張牌留低'
+      : isMyTurn ? '輪到你出牌' : `等緊 ${cp.name} 出牌...`;
+    $('player-handmaid-badge').classList.toggle('hidden', !viewer.protected);
+    $('my-name-label').textContent = viewer.name + (viewer.eliminated ? '（已出局）' : '');
+    $('my-tokens-display').innerHTML = renderTokens(viewer.tokens, game.targetTokens);
+    $('my-discards-list').innerHTML = viewer.discards.map((cid) => `<span class="px-1.5 py-0.5 rounded bg-black/40 border border-amber-500/25 text-[10px]">${getCardDef(cid).value}·${getCardDef(cid).name}</span>`).join('') || '<span class="text-amber-100/35 italic">無</span>';
+    $('game-log').innerHTML = game.log.map((l) => `<div class="border-l-2 border-amber-500/30 pl-2 py-0.5">${escapeHtml(l)}</div>`).join('');
+
+    renderActionStage(viewer, isMyTurn);
+
+    if (game.phase === 'round_end' || game.phase === 'game_end') {
+      const isOver = game.phase === 'game_end';
+      const winners = isOver ? game.players.filter((p) => p.tokens >= game.targetTokens) : game.lastWinners.map((id) => game.players.find((p) => p.id === id));
+      $('round-end-title').textContent = isOver ? `${winners.map((w) => w.name).join(' 及 ')} 贏得公主芳心！` : `第 ${game.round} 回合結束`;
+      $('round-end-subtitle').textContent = game.roundEndReason;
+      $('round-end-hands').innerHTML = game.players.map((p) => {
+        const c = p.hand[0] ? getCardDef(p.hand[0]) : null;
+        return `<div class="px-3 py-2 rounded-xl bg-black/40 border border-amber-500/20 flex justify-between text-xs">
+          <span>${escapeHtml(p.name)} — ${c ? `${c.name}（${c.value}）` : '已出局'}</span>
+          <span>${renderTokens(p.tokens, game.targetTokens)}</span>
+        </div>`;
+      }).join('');
+      const isHost = myId === hostId;
+      $('btn-next-round').classList.toggle('hidden', isOver || !isHost);
+      $('btn-play-again').classList.toggle('hidden', !isOver || !isHost);
+      $('modal-round-end').classList.remove('hidden');
+      if (isOver && typeof confetti === 'function') confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
+    } else {
+      $('modal-round-end').classList.add('hidden');
+    }
+  }
+
+  function renderActionStage(viewer, isMyTurn) {
+    const handEl = $('my-hand-container');
+    const subEl = $('substep-container');
+
+    if (game.phase === 'chancellor' && game.awaitingChancellor === viewer.id) {
+      handEl.classList.add('hidden');
+      subEl.classList.remove('hidden');
+      subEl.innerHTML = `<p class="text-xs text-center">揀 1 張牌留低：</p><div class="flex flex-wrap justify-center gap-3">${viewer.hand.map((cid) => renderCardHtml(cid, { playable: true })).join('')}</div>`;
+      subEl.querySelectorAll('[data-card-id]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const keepId = el.dataset.cardId;
+          const idx = viewer.hand.indexOf(keepId);
+          const rest = viewer.hand.filter((_, i) => i !== idx);
+          socket.emit('chancellor_resolve', { keepCardId: keepId, bottomOrder: rest });
+        });
+      });
+      return;
+    }
+
+    if (pendingPlay) {
+      handEl.classList.add('hidden');
+      subEl.classList.remove('hidden');
+      if (!pendingPlay.targetId) {
+        const targets = game.players.filter((p) => !p.eliminated && !p.protected && (pendingPlay.cardId === 'prince' || p.id !== viewer.id));
+        subEl.innerHTML = `
+          <div class="flex justify-between"><h4 class="font-bold text-sm text-amber-200">${getCardDef(pendingPlay.cardId).name}：揀目標</h4><button id="btn-cancel-sub" class="text-xs cursor-pointer">取消</button></div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${targets.map((t) => `<button data-tid="${t.id}" class="px-3 py-2 rounded-xl bg-amber-950/60 border border-amber-400/35 text-sm text-left cursor-pointer">${escapeHtml(t.name)}</button>`).join('')}</div>
+        `;
+        $('btn-cancel-sub').addEventListener('click', () => { pendingPlay = null; renderGame(); });
+        subEl.querySelectorAll('[data-tid]').forEach((b) => b.addEventListener('click', () => {
+          pendingPlay.targetId = b.dataset.tid;
+          if (pendingPlay.cardId === 'guard') renderGame();
+          else { socket.emit('play_card', pendingPlay); pendingPlay = null; }
+        }));
+      } else {
+        const guessable = EDITIONS[edition].cards.filter((c) => c.id !== 'guard');
+        subEl.innerHTML = `
+          <div class="flex justify-between"><h4 class="font-bold text-sm text-amber-200">衛兵：估對方手牌</h4><button id="btn-back-sub" class="text-xs cursor-pointer">返回</button></div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">${guessable.map((c) => `<button data-gid="${c.id}" class="px-2.5 py-2 rounded-lg bg-amber-950/60 border border-amber-400/30 text-xs flex justify-between cursor-pointer"><span>${c.name}</span><span>${c.value}</span></button>`).join('')}</div>
+        `;
+        $('btn-back-sub').addEventListener('click', () => { pendingPlay.targetId = null; renderGame(); });
+        subEl.querySelectorAll('[data-gid]').forEach((b) => b.addEventListener('click', () => {
+          socket.emit('play_card', { ...pendingPlay, guessId: b.dataset.gid });
+          pendingPlay = null;
+        }));
+      }
+      return;
+    }
+
+    subEl.classList.add('hidden');
+    handEl.classList.remove('hidden');
+    if (viewer.eliminated) {
+      handEl.innerHTML = `<p class="text-sm text-rose-200/80 italic">你喺呢一回合出咗局，睇住其他追求者點樣決鬥啦！</p>`;
+      return;
+    }
+    const forcedCountess = isMyTurn && viewer.hand.includes('countess') && (viewer.hand.includes('king') || viewer.hand.includes('prince'));
+    handEl.innerHTML = viewer.hand.map((cid) => renderCardHtml(cid, {
+      playable: isMyTurn,
+      disabled: !isMyTurn || (forcedCountess && cid !== 'countess'),
+      badge: forcedCountess && cid === 'countess' ? '一定要出！' : ''
+    })).join('');
+
+    if (isMyTurn) {
+      handEl.querySelectorAll('[data-card-id]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const cid = el.dataset.cardId;
+          if (forcedCountess && cid !== 'countess') return;
+          if (['spy', 'handmaid', 'chancellor', 'countess', 'princess'].includes(cid)) {
+            socket.emit('play_card', { cardId: cid });
+            return;
+          }
+          const targets = game.players.filter((p) => !p.eliminated && !p.protected && (cid === 'prince' || p.id !== viewer.id));
+          if (targets.length === 0) { socket.emit('play_card', { cardId: cid }); return; }
+          if (cid === 'prince' && targets.length === 1 && targets[0].id === viewer.id) {
+            socket.emit('play_card', { cardId: cid, targetId: viewer.id });
+            return;
+          }
+          pendingPlay = { cardId: cid, targetId: null };
+          renderGame();
+        });
+      });
+    }
+  }
+
+  window.onload = () => {
+    lucide.createIcons();
+    $('btn-host-room').addEventListener('click', () => {
+      socket.emit('create_room', { name: $('input-player-name').value, edition: $('select-edition').value });
+    });
+    $('btn-join-room').addEventListener('click', () => {
+      socket.emit('join_room', { code: $('input-room-code').value, name: $('input-player-name').value });
+    });
+    $('select-edition').addEventListener('change', (e) => {
+      if (myId && myId === hostId) socket.emit('set_edition', { edition: e.target.value });
+    });
+    $('btn-add-bot').addEventListener('click', () => socket.emit('add_bot'));
+    $('btn-start-game').addEventListener('click', () => socket.emit('start_game'));
+    $('btn-next-round').addEventListener('click', () => socket.emit('next_round'));
+    $('btn-play-again').addEventListener('click', () => socket.emit('play_again'));
+    $('btn-close-reveal').addEventListener('click', () => $('modal-reveal').classList.add('hidden'));
+    $('btn-copy-code').addEventListener('click', () => {
+      navigator.clipboard?.writeText(roomCode).then(() => showToast('已複製房間代碼！'));
+    });
+    $('btn-reference').addEventListener('click', () => {
+      $('reference-list').innerHTML = EDITIONS[edition].cards.map((c) => `
+        <div class="p-3 rounded-xl bg-black/40 border border-amber-500/25 flex gap-3 items-start text-xs">
+          <div class="w-8 h-8 rounded-full shrink-0 flex items-center justify-center font-bold text-white" style="background:${c.color}">${c.value}</div>
+          <div><div class="font-bold text-amber-200">${c.name} (&times;${c.count})</div><p class="text-amber-100/75 mt-0.5">${c.text}</p></div>
+        </div>
+      `).join('');
+      $('modal-reference').classList.remove('hidden');
+    });
+    $('btn-close-reference').addEventListener('click', () => $('modal-reference').classList.add('hidden'));
+    $('btn-rules').addEventListener('click', () => $('modal-rules').classList.remove('hidden'));
+    $('btn-close-rules').addEventListener('click', () => $('modal-rules').classList.add('hidden'));
+  };
+})();
+</script>
+</body>
+</html>
