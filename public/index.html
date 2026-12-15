@@ -7,6 +7,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -686,6 +687,10 @@
   }
 
   function cleanupPeer() {
+    if (app.socket) {
+      try { app.socket.disconnect(); } catch (_) {}
+      app.socket = null;
+    }
     if (app.peer) {
       try { app.peer.destroy(); } catch (_) {}
       app.peer = null;
@@ -742,10 +747,6 @@
 
   function hostOnlineRoom() {
     clearOnlineError();
-    if (typeof Peer === 'undefined') {
-      showOnlineError('線上連線元件載入失敗，請試下「單人對戰 AI」。');
-      return;
-    }
     cleanupPeer();
     const myName = ($('input-player-name').value || '房主').trim();
     app.edition = '2019';
@@ -756,6 +757,50 @@
 
     $('online-status-badge').textContent = '開房中...';
     renderOnlineLobby();
+
+    if (typeof io !== 'undefined') {
+      const socket = io();
+      app.socket = socket;
+      socket.on('connect', () => {
+        socket.emit('create-room', { code: app.roomCode }, (res) => {
+          if (res && res.ok) {
+            $('online-status-badge').textContent = '房間已開放';
+            showToast('房間 ' + app.roomCode + ' 開好咗啦！');
+          } else {
+            showOnlineError((res && res.error) || '開房失敗');
+          }
+        });
+      });
+      socket.on('guest-message', ({ fromId, data }) => {
+        let conn = app.connections.get(fromId);
+        if (!conn) {
+          conn = {
+            peer: fromId,
+            open: true,
+            send: (d) => socket.emit('host-to-guest', { code: app.roomCode, toId: fromId, data: d })
+          };
+        }
+        handleHostMessage(conn, data);
+      });
+      socket.on('guest-disconnected', ({ fromId }) => {
+        app.connections.delete(fromId);
+        if (!app.game) {
+          app.lobbyPlayers = app.lobbyPlayers.filter((p) => p.peerId !== fromId);
+          broadcastLobby();
+          renderOnlineLobby();
+        }
+      });
+      socket.on('connect_error', () => {
+        showOnlineError('未能連接伺服器，請稍後再試。');
+        $('online-status-badge').textContent = '離線';
+      });
+      return;
+    }
+
+    if (typeof Peer === 'undefined') {
+      showOnlineError('線上連線元件載入失敗，請試下「單人對戰 AI」。');
+      return;
+    }
 
     const peerId = 'LLTEMPEST_' + app.roomCode;
     const peer = new Peer(peerId);
@@ -786,10 +831,6 @@
 
   function joinOnlineRoom() {
     clearOnlineError();
-    if (typeof Peer === 'undefined') {
-      showOnlineError('線上連線元件載入失敗，請試下「單人對戰 AI」。');
-      return;
-    }
     const code = ($('input-room-code').value || '').trim().toUpperCase();
     if (code.length < 4) {
       showOnlineError('請輸入有效嘅房間代碼。');
@@ -807,6 +848,42 @@
     $('host-start-controls').classList.add('hidden');
     $('btn-add-bot-online').classList.add('hidden');
     $('guest-wait-msg').classList.remove('hidden');
+
+    if (typeof io !== 'undefined') {
+      const socket = io();
+      app.socket = socket;
+      const conn = {
+        open: true,
+        send: (d) => socket.emit('guest-to-host', { code, data: d })
+      };
+      app.hostConn = conn;
+      socket.on('connect', () => {
+        socket.emit('join-room', { code }, (res) => {
+          if (res && res.ok) {
+            $('online-status-badge').textContent = '已連線';
+            conn.send({ type: 'join', id: app.myId, name: myName });
+          } else {
+            showOnlineError((res && res.error) || ('搵唔到房間 ' + code));
+            $('online-status-badge').textContent = '錯誤';
+          }
+        });
+      });
+      socket.on('host-message', (data) => handleGuestMessage(data));
+      socket.on('host-disconnected', () => {
+        showOnlineError('房主已離開房間。');
+        $('online-status-badge').textContent = '已斷線';
+      });
+      socket.on('connect_error', () => {
+        showOnlineError('未能連接伺服器，請稍後再試。');
+        $('online-status-badge').textContent = '錯誤';
+      });
+      return;
+    }
+
+    if (typeof Peer === 'undefined') {
+      showOnlineError('線上連線元件載入失敗，請試下「單人對戰 AI」。');
+      return;
+    }
 
     const peer = new Peer();
     app.peer = peer;
