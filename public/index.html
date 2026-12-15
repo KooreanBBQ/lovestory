@@ -397,6 +397,16 @@
               <div id="my-discards-list" class="flex items-center gap-1 flex-wrap"></div>
             </div>
           </div>
+
+          <!-- Text Chatroom Input Bar -->
+          <form id="chat-form" class="flex items-center gap-2 pt-1.5 border-t border-amber-500/15">
+            <i data-lucide="message-circle" class="w-4 h-4 text-amber-300/80 shrink-0"></i>
+            <input id="chat-input" type="text" maxlength="80" placeholder="輸入文字訊息同圓桌玩家傾偈（氣泡顯示 10 秒）..."
+              class="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-black/40 border border-amber-500/25 text-amber-50 placeholder-amber-100/35 text-xs focus:outline-none focus:border-amber-400" />
+            <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs cursor-pointer shrink-0 transition">
+              發送
+            </button>
+          </form>
         </div>
 
         <!-- Expandable Game Live Report (Always on the right side of the table) -->
@@ -591,13 +601,19 @@
     if (app.game) renderGame();
   }
 
-  function unlockSpeechForIOS() {
+  function unlockMobileSpeech() {
+    ensureAudio();
     if (app._speechUnlocked || soundMuted || !('speechSynthesis' in window)) return;
     try {
-      const primer = new SpeechSynthesisUtterance('');
-      primer.volume = 0;
+      const synth = window.speechSynthesis;
+      if (synth.paused) synth.resume();
+      const primer = new SpeechSynthesisUtterance('好');
+      primer.volume = 0.01;
+      primer.rate = 1.0;
       primer.lang = 'zh-HK';
-      window.speechSynthesis.speak(primer);
+      app._primerUtterance = primer;
+      primer.onend = () => { app._primerUtterance = null; };
+      synth.speak(primer);
       app._speechUnlocked = true;
     } catch (_) {}
   }
@@ -607,7 +623,9 @@
       try { app._cachedVoices = window.speechSynthesis.getVoices() || []; } catch (_) {}
     };
     refreshVoices();
-    if ('onvoiceschanged' in window.speechSynthesis) {
+    if (typeof window.speechSynthesis.addEventListener === 'function') {
+      window.speechSynthesis.addEventListener('voiceschanged', refreshVoices);
+    } else if ('onvoiceschanged' in window.speechSynthesis) {
       window.speechSynthesis.onvoiceschanged = refreshVoices;
     }
   }
@@ -623,41 +641,31 @@
     const fallbackMs = soundMuted || !('speechSynthesis' in window)
       ? 650
       : Math.min(15000, Math.max(2200, text.length * 320));
-
     app._speechFallbackTimer = setTimeout(finishSpeechGate, fallbackMs);
 
     if (soundMuted || !('speechSynthesis' in window)) return;
     try {
       const synth = window.speechSynthesis;
-      const wasBusy = synth.speaking || synth.pending;
-      if (wasBusy) synth.cancel();
+      if (synth.paused) synth.resume();
 
-      const doSpeak = () => {
-        try {
-          if (synth.paused) synth.resume();
-          const utter = new SpeechSynthesisUtterance(text);
-          app._activeUtterance = utter;
-          const voices = (app._cachedVoices && app._cachedVoices.length) ? app._cachedVoices : synth.getVoices();
-          const hkVoice = voices.find((v) => /zh[-_]?hk|yue/i.test(v.lang))
-            || voices.find((v) => /sin-?ji|shu-?hang|cantonese|hong kong/i.test(v.name || ''))
-            || voices.find((v) => /zh/i.test(v.lang));
-          if (hkVoice) utter.voice = hkVoice;
-          utter.lang = 'zh-HK';
-          utter.rate = 1.02;
-          utter.volume = 1;
-          utter.onend = () => finishSpeechGate();
-          utter.onerror = () => finishSpeechGate();
-          synth.speak(utter);
-        } catch (_) {
-          finishSpeechGate();
-        }
-      };
-
-      if (wasBusy) {
-        setTimeout(doSpeak, 60);
+      const utter = new SpeechSynthesisUtterance(text);
+      app._activeUtterance = utter;
+      const voices = (app._cachedVoices && app._cachedVoices.length) ? app._cachedVoices : synth.getVoices();
+      const hkVoice = voices.find((v) => /zh[-_]?hk|yue/i.test(v.lang))
+        || voices.find((v) => /sin-?ji|shu-?hang|cantonese|hong kong/i.test(v.name || ''))
+        || voices.find((v) => /zh[-_]?(tw|cn|hans|hant)/i.test(v.lang))
+        || voices.find((v) => /zh/i.test(v.lang));
+      if (hkVoice) {
+        utter.voice = hkVoice;
+        utter.lang = hkVoice.lang || 'zh-HK';
       } else {
-        doSpeak();
+        utter.lang = 'zh-HK';
       }
+      utter.rate = 1.0;
+      utter.volume = 1.0;
+      utter.onend = () => finishSpeechGate();
+      utter.onerror = () => finishSpeechGate();
+      synth.speak(utter);
     } catch (_) {
       finishSpeechGate();
     }
@@ -682,7 +690,9 @@
     speechBusy: false,
     _speechFallbackTimer: null,
     _pendingBotAfterSpeech: null,
-    reportExpanded: false
+    reportExpanded: false,
+    chatBubbles: {},
+    _chatTimers: {}
   };
 
   const $ = (id) => document.getElementById(id);
@@ -728,6 +738,7 @@
 
   function cleanupPeer() {
     if (app.socket) {
+      try { app.socket.emit('leave-room'); } catch (_) {}
       try { app.socket.disconnect(); } catch (_) {}
       app.socket = null;
     }
@@ -875,15 +886,25 @@
     if (typeof io !== 'undefined') {
       const socket = io();
       app.socket = socket;
+      let createdOnce = false;
       socket.on('connect', () => {
-        socket.emit('create-room', { code: app.roomCode }, (res) => {
-          if (res && res.ok) {
-            $('online-status-badge').textContent = '房間已開放';
-            showToast('房間 ' + app.roomCode + ' 開好咗啦！');
-          } else {
-            showOnlineError((res && res.error) || '開房失敗');
-          }
-        });
+        if (!createdOnce) {
+          createdOnce = true;
+          socket.emit('create-room', { code: app.roomCode, playerId: app.myId }, (res) => {
+            if (res && res.ok) {
+              $('online-status-badge').textContent = '房間已開放';
+              showToast('房間 ' + app.roomCode + ' 開好咗啦！');
+            } else {
+              showOnlineError((res && res.error) || '開房失敗');
+            }
+          });
+        } else {
+          socket.emit('rejoin-room', { code: app.roomCode, playerId: app.myId, isHost: true });
+        }
+      });
+      socket.on('guest-rejoined', () => {
+        if (app.game) broadcastGameState();
+        else broadcastLobby();
       });
       socket.on('guest-message', ({ fromId, data }) => {
         let conn = app.connections.get(fromId);
@@ -912,7 +933,7 @@
     }
 
     const peerId = 'LLTEMPEST_' + app.roomCode;
-    const peer = new Peer(peerId);
+    const peer = new Peer(peerId, { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] } });
     app.peer = peer;
 
     peer.on('open', () => {
@@ -966,16 +987,22 @@
         send: (d) => socket.emit('guest-to-host', { code, data: d })
       };
       app.hostConn = conn;
+      let joinedOnce = false;
       socket.on('connect', () => {
-        socket.emit('join-room', { code }, (res) => {
-          if (res && res.ok) {
-            $('online-status-badge').textContent = '已連線';
-            conn.send({ type: 'join', id: app.myId, name: myName });
-          } else {
-            showOnlineError((res && res.error) || ('搵唔到房間 ' + code));
-            $('online-status-badge').textContent = '錯誤';
-          }
-        });
+        if (!joinedOnce) {
+          joinedOnce = true;
+          socket.emit('join-room', { code, playerId: app.myId }, (res) => {
+            if (res && res.ok) {
+              $('online-status-badge').textContent = '已連線';
+              conn.send({ type: 'join', id: app.myId, name: myName });
+            } else {
+              showOnlineError((res && res.error) || ('搵唔到房間 ' + code));
+              $('online-status-badge').textContent = '錯誤';
+            }
+          });
+        } else {
+          socket.emit('rejoin-room', { code, playerId: app.myId, isHost: false });
+        }
       });
       socket.on('host-message', (data) => handleGuestMessage(data));
       socket.on('host-disconnected', () => {
@@ -998,7 +1025,7 @@
       return;
     }
 
-    const peer = new Peer();
+    const peer = new Peer({ config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] } });
     app.peer = peer;
 
     peer.on('open', () => {
@@ -1021,6 +1048,37 @@
     });
   }
 
+  function receiveChatMessage(playerId, name, text) {
+    if (!app.game || !text) return;
+    app.game.log.unshift(`💬 ${name}：${text}`);
+    app.chatBubbles[playerId] = { text, expiresAt: Date.now() + 10000 };
+    clearTimeout(app._chatTimers[playerId]);
+    app._chatTimers[playerId] = setTimeout(() => {
+      delete app.chatBubbles[playerId];
+      if (app.game) renderGame();
+    }, 10000);
+    renderGame();
+  }
+
+  function sendChatMessage(text) {
+    const clean = (text || '').trim();
+    if (!clean || !app.game) return;
+    const viewer = getActiveViewer();
+    if (app.mode === 'online' && !app.isHost) {
+      if (app.hostConn && app.hostConn.open) {
+        app.hostConn.send({ type: 'chat', playerId: viewer.id, name: viewer.name, text: clean });
+      }
+      receiveChatMessage(viewer.id, viewer.name, clean);
+      return;
+    }
+    receiveChatMessage(viewer.id, viewer.name, clean);
+    if (app.mode === 'online' && app.isHost) {
+      for (const c of app.connections.values()) {
+        if (c.open) c.send({ type: 'chat', playerId: viewer.id, name: viewer.name, text: clean });
+      }
+    }
+  }
+
   function handleHostMessage(conn, msg) {
     if (msg.type === 'join') {
       const maxP = EDITIONS[app.edition].maxPlayers;
@@ -1033,8 +1091,10 @@
         return;
       }
       app.connections.set(conn.peer, conn);
-      const seatNum = app.lobbyPlayers.length + 1;
-      app.lobbyPlayers.push({ id: msg.id, shortId: 'P' + seatNum, name: msg.name, isBot: false, peerId: conn.peer });
+      if (!app.lobbyPlayers.some((p) => p.peerId === conn.peer || p.id === msg.id)) {
+        const seatNum = app.lobbyPlayers.length + 1;
+        app.lobbyPlayers.push({ id: msg.id, shortId: 'P' + seatNum, name: msg.name, isBot: false, peerId: conn.peer });
+      }
       broadcastLobby();
       renderOnlineLobby();
       SFX.ping();
@@ -1050,6 +1110,13 @@
       if (app.game && app.game.phase === 'round_end') {
         startNewRound(app.game.lastWinners[0]);
       }
+    } else if (msg.type === 'chat') {
+      receiveChatMessage(msg.playerId, msg.name, msg.text);
+      for (const c of app.connections.values()) {
+        if (c.open && c.peer !== conn.peer) {
+          c.send({ type: 'chat', playerId: msg.playerId, name: msg.name, text: msg.text });
+        }
+      }
     }
   }
 
@@ -1064,6 +1131,8 @@
       showToast(msg.message);
     } else if (msg.type === 'force_lobby') {
       returnToLobby(msg.message);
+    } else if (msg.type === 'chat') {
+      receiveChatMessage(msg.playerId, msg.name, msg.text);
     } else if (msg.type === 'state') {
       app.game = msg.state;
       $('view-lobby').classList.add('hidden');
@@ -1658,6 +1727,7 @@
         <div ${isTargetable ? `data-table-target-id="${p.id}"` : ''} style="left:${leftPct.toFixed(1)}%; top:${topPct.toFixed(1)}%; transform:translate(-50%,-50%);"
           class="absolute pointer-events-auto w-36 sm:w-44 glass-panel rounded-xl p-2 flex flex-col gap-1 transition ${isTargetable ? 'seat-targetable' : (isTurn ? 'active-turn-ring' : '')} ${isDimmed ? 'opacity-45' : ''} ${isMe ? 'border-amber-300/75' : ''}">
           ${isTargetable ? '<span class="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-amber-400 text-stone-950 font-bold text-[10px] shadow whitespace-nowrap">點擊揀選</span>' : ''}
+          ${(app.chatBubbles[p.id] && app.chatBubbles[p.id].expiresAt > Date.now()) ? `<div class="absolute -top-9 left-1/2 -translate-x-1/2 z-40 px-2.5 py-1 rounded-xl bg-white text-stone-900 text-[11px] font-semibold shadow-xl border-2 border-amber-400 whitespace-nowrap max-w-[190px] truncate">${escapeHtml(app.chatBubbles[p.id].text)}</div>` : ''}
           <div class="flex items-center gap-2">
             <div class="w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-white shadow border border-white/25" style="background:${style.bg}">
               <i data-lucide="${style.icon}" class="w-3.5 h-3.5"></i>
@@ -2166,12 +2236,11 @@
     $('btn-toggle-report').addEventListener('click', () => toggleReportPanel());
     $('report-collapsed-label').addEventListener('click', () => toggleReportPanel(true));
 
-    document.addEventListener('touchstart', unlockSpeechForIOS, { once: true, passive: true });
-    document.addEventListener('pointerdown', unlockSpeechForIOS, { once: true, passive: true });
-    document.addEventListener('click', unlockSpeechForIOS, { once: true, passive: true });
+    document.addEventListener('touchend', unlockMobileSpeech, { once: true, passive: true });
+    document.addEventListener('click', unlockMobileSpeech, { once: true, passive: true });
 
     $('btn-sound').addEventListener('click', () => {
-      unlockSpeechForIOS();
+      unlockMobileSpeech();
       soundMuted = !soundMuted;
       if (soundMuted && 'speechSynthesis' in window) window.speechSynthesis.cancel();
       $('icon-sound-on').classList.toggle('hidden', soundMuted);
@@ -2180,6 +2249,24 @@
 
     $('btn-leave').addEventListener('click', () => {
       returnToLobby();
+    });
+
+    $('chat-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      unlockMobileSpeech();
+      const input = $('chat-input');
+      sendChatMessage(input.value);
+      input.value = '';
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && app.mode === 'online' && app.roomCode && app.socket) {
+        if (!app.socket.connected) {
+          app.socket.connect();
+        } else {
+          app.socket.emit('rejoin-room', { code: app.roomCode, playerId: app.myId, isHost: app.isHost });
+        }
+      }
     });
   };
 })();
