@@ -1,7 +1,7 @@
 {
   "name": "love-letter-cantonese-online",
-  "version": "1.0.0",
-  "description": "Cantonese Love Letter (情書) real-time multiplayer server with Express & Socket.io",
+  "version": "2.0.0",
+  "description": "Cantonese Love Letter (情書 2019 修訂版) web app for Render & GitHub deployment",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
@@ -10,7 +10,6 @@
     "node": ">=18.0.0"
   },
   "dependencies": {
-    "express": "^4.21.2",
-    "socket.io": "^4.8.1"
+    "express": "^4.21.2"
   }
 }

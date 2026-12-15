@@ -1,31 +1,27 @@
-# 情書 Love Letter（廣東話線上多人版）
+# 情書 Love Letter（廣東話 2019 修訂版）
 
-呢個係完全免費、由伺服器端驗證手牌同牌庫嘅《情書》線上對戰專案（Node.js + Express + Socket.io）。所有隱藏手牌只會喺伺服器處理，其他玩家絕對偷睇唔到！
-
----
-
-## 1. 本機免費試玩（同屋企人 / 朋友連同一個 Wi-Fi）
-
-1. 安裝 [Node.js](https://nodejs.org/)（18 或以上版本，免費）。
-2. 喺專案資料夾開終端機執行：
-   ```bash
-   npm install
-   npm start
-   ```
-3. 瀏覽器打開 `http://localhost:3000` 就可以玩！
+呢個係廣東話《情書》2019 修訂版（21 張牌、2–6 人）網頁版專案，支援「線上好友對戰」同「單人對戰 AI」。
 
 ---
 
-## 2. 免費放上網同朋友遠距離對戰（Render.com 免費方案）
+## 1. 免費部署到 Render.com（配合 GitHub）
 
-1. 將呢個資料夾上傳去免費嘅 **GitHub** repository。
-2. 去 [Render.com](https://render.com/) 免費註冊帳號，揀 **New +** -> **Web Service**。
+1. 解壓縮後，將資料夾入面嘅所有檔案（`package.json`、`server.js`、`public/`、`README.md`）上傳去一個免費 **GitHub** repository。
+2. 登入 [Render.com](https://render.com/)，按 **New +** -> **Web Service**。
 3. 連接你嘅 GitHub repository，填寫以下設定：
    - **Runtime:** `Node`
    - **Build Command:** `npm install`
    - **Start Command:** `npm start`
    - **Instance Type:** `Free`（$0/月）
-4. 按 **Create Web Service**，等大約 1–2 分鐘部署完成後，Render 會畀一條免費網址（例如 `https://love-letter-xxx.onrender.com`）。
-5. 將條網址傳畀朋友，大家一齊開房輸入 6 位房間代碼就可以免費連線對戰！
+4. 按 **Create Web Service**，部署完成後 Render 會提供專屬網址（例如 `https://love-letter-xxx.onrender.com`）。
+5. 分享網址畀朋友，就可以喺瀏覽器開房連線對戰！
 
-> **小貼士：** Render 免費方案喺無流量 15 分鐘後會自動休眠，下次打開時大約需等 30 秒喚醒，之後就會順暢連線。
+---
+
+## 2. 本機試玩
+
+```bash
+npm install
+npm start
+```
+之後打開 `http://localhost:3000` 即可遊玩。
