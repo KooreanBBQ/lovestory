@@ -591,6 +591,27 @@
     if (app.game) renderGame();
   }
 
+  function unlockSpeechForIOS() {
+    if (app._speechUnlocked || soundMuted || !('speechSynthesis' in window)) return;
+    try {
+      const primer = new SpeechSynthesisUtterance('');
+      primer.volume = 0;
+      primer.lang = 'zh-HK';
+      window.speechSynthesis.speak(primer);
+      app._speechUnlocked = true;
+    } catch (_) {}
+  }
+
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    const refreshVoices = () => {
+      try { app._cachedVoices = window.speechSynthesis.getVoices() || []; } catch (_) {}
+    };
+    refreshVoices();
+    if ('onvoiceschanged' in window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = refreshVoices;
+    }
+  }
+
   function speakCantonese(text) {
     clearTimeout(app._speechFallbackTimer);
     if (!text) {
@@ -607,17 +628,36 @@
 
     if (soundMuted || !('speechSynthesis' in window)) return;
     try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      app._activeUtterance = utter;
-      const voices = window.speechSynthesis.getVoices();
-      const hkVoice = voices.find((v) => /zh[-_]?hk|yue/i.test(v.lang)) || voices.find((v) => /zh/i.test(v.lang));
-      if (hkVoice) utter.voice = hkVoice;
-      utter.lang = 'zh-HK';
-      utter.rate = 1.05;
-      utter.onend = () => finishSpeechGate();
-      utter.onerror = () => finishSpeechGate();
-      window.speechSynthesis.speak(utter);
+      const synth = window.speechSynthesis;
+      const wasBusy = synth.speaking || synth.pending;
+      if (wasBusy) synth.cancel();
+
+      const doSpeak = () => {
+        try {
+          if (synth.paused) synth.resume();
+          const utter = new SpeechSynthesisUtterance(text);
+          app._activeUtterance = utter;
+          const voices = (app._cachedVoices && app._cachedVoices.length) ? app._cachedVoices : synth.getVoices();
+          const hkVoice = voices.find((v) => /zh[-_]?hk|yue/i.test(v.lang))
+            || voices.find((v) => /sin-?ji|shu-?hang|cantonese|hong kong/i.test(v.name || ''))
+            || voices.find((v) => /zh/i.test(v.lang));
+          if (hkVoice) utter.voice = hkVoice;
+          utter.lang = 'zh-HK';
+          utter.rate = 1.02;
+          utter.volume = 1;
+          utter.onend = () => finishSpeechGate();
+          utter.onerror = () => finishSpeechGate();
+          synth.speak(utter);
+        } catch (_) {
+          finishSpeechGate();
+        }
+      };
+
+      if (wasBusy) {
+        setTimeout(doSpeak, 60);
+      } else {
+        doSpeak();
+      }
     } catch (_) {
       finishSpeechGate();
     }
@@ -2126,7 +2166,12 @@
     $('btn-toggle-report').addEventListener('click', () => toggleReportPanel());
     $('report-collapsed-label').addEventListener('click', () => toggleReportPanel(true));
 
+    document.addEventListener('touchstart', unlockSpeechForIOS, { once: true, passive: true });
+    document.addEventListener('pointerdown', unlockSpeechForIOS, { once: true, passive: true });
+    document.addEventListener('click', unlockSpeechForIOS, { once: true, passive: true });
+
     $('btn-sound').addEventListener('click', () => {
+      unlockSpeechForIOS();
       soundMuted = !soundMuted;
       if (soundMuted && 'speechSynthesis' in window) window.speechSynthesis.cancel();
       $('icon-sound-on').classList.toggle('hidden', soundMuted);
